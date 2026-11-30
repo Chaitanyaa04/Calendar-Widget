@@ -57,7 +57,7 @@ private val LONG_KEYS = setOf("cdt")
 private val EXPORT_KEYS = DEF.keys + STRING_KEYS + LONG_KEYS
 private val SYSTEM_ACTIONS = setOf(
     AppWidgetManager.ACTION_APPWIDGET_UPDATE, Intent.ACTION_DATE_CHANGED,
-    Intent.ACTION_TIME_SET, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_BOOT_COMPLETED
+    Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_BOOT_COMPLETED
 )
 private fun baseKey(k: String): String? = when {
     k in EXPORT_KEYS -> k
@@ -316,8 +316,7 @@ class CalWidget : AppWidgetProvider() {
                     val rs = buildRows(c, p).rows; val now = System.currentTimeMillis(); val a = anchorIndex(rs, now)
                     if (a > 0) {
                         val opts = AppWidgetManager.getInstance(c).getAppWidgetOptions(id)
-                        val hdp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_HEIGHT, 0).takeIf { it > 0 }
-                            ?: opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0).takeIf { it > 0 }
+                        val hdp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0).takeIf { it > 0 }
                             ?: opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 300).coerceAtLeast(200)
                         val room = hdp - 72 - (if (stTxt != null || frTxt != null) 28 else 0) - (if (p.i("dayp") == 1) 9 else 0)
                         val sz = p.i("size"); val gp = p.i("gap")
@@ -348,7 +347,7 @@ class RefreshReceiver : BroadcastReceiver() {
 
 fun RemoteViews.tint(id: Int, color: Int, alpha: Int = Color.alpha(color)) {
     setInt(id, "setColorFilter", color or 0xFF000000.toInt())
-    setImageAlpha(alpha.coerceIn(0, 255))
+    setInt(id, "setImageAlpha", alpha.coerceIn(0, 255))
 }
 
 // Re-runs only when the calendar database changes (i.e. when Google sync delivers something) – battery-friendly.

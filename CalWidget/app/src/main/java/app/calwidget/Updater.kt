@@ -3,7 +3,6 @@ package app.calwidget
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInfoFlags
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -19,10 +18,9 @@ object Updater {
     private const val PREFIX = "CalWidget-update"
 
     @Suppress("DEPRECATION")
-    fun installed(c: Context): Long = if (Build.VERSION.SDK_INT >= 33) {
-        c.packageManager.getPackageInfo(c.packageName, PackageInfoFlags.of(0)).longVersionCode
-    } else {
-        c.packageManager.getPackageInfo(c.packageName, 0).versionCode.toLong()
+    fun installed(c: Context): Long {
+        val info = c.packageManager.getPackageInfo(c.packageName, 0)
+        return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
     }
 
     private fun allowedUrl(s: String): Boolean {

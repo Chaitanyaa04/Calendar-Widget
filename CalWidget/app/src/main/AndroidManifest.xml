@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <queries><package android:name="com.cron.calendar"/></queries>
     <application android:label="Calendar Widget" android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".SettingsActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
@@ -19,13 +20,18 @@
         <receiver android:name=".CalWidget" android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
-                <action android:name="app.calwidget.REFRESH"/>
                 <action android:name="android.intent.action.DATE_CHANGED"/>
                 <action android:name="android.intent.action.TIME_SET"/>
                 <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info"/>
+        </receiver>
+        <receiver android:name=".RefreshReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="app.calwidget.REFRESH"/>
+                <action android:name="app.calwidget.SYNC"/>
+            </intent-filter>
         </receiver>
         <receiver android:name=".Remind" android:exported="false"/>
         <receiver android:name=".MorningRx" android:exported="false"/>

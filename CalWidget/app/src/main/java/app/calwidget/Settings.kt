@@ -11,6 +11,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -41,6 +43,8 @@ open class SettingsActivity : Activity() {
     private var updStatus: TextView? = null
     private var updBtn: TextView? = null
     private var dlId = -1L
+    private val fieldHandler = Handler(Looper.getMainLooper())
+    private val fieldRefresh = Runnable { CalWidget.refresh(this); preview() }
     private val doneRx = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) == dlId) installNow() }
     }
@@ -141,7 +145,11 @@ open class SettingsActivity : Activity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) { p.putS(k, s.toString()); CalWidget.refresh(this@SettingsActivity); preview() }
+                override fun afterTextChanged(s: Editable?) {
+                    p.putS(k, s.toString().take(80))
+                    fieldHandler.removeCallbacks(fieldRefresh)
+                    fieldHandler.postDelayed(fieldRefresh, 350L)
+                }
             })
         }, lp().apply { setMargins(0, dp(4), 0, dp(8)) })
     }
@@ -275,7 +283,7 @@ open class SettingsActivity : Activity() {
         }
         root.addView(banner, lp().apply { setMargins(dp(16), dp(8), dp(16), 0) })
         holder = FrameLayout(this).apply { background = rr(CARD, 24); setPadding(dp(6), dp(6), dp(6), dp(6)) }
-        root.addView(holder, lp(-1, dp(200)).apply { setMargins(dp(16), dp(10), dp(16), dp(4)) })
+        root.addView(holder, lp(-1, dp(220)).apply { setMargins(dp(16), dp(10), dp(16), dp(4)) })
         val body = FrameLayout(this); scrolls.forEach { body.addView(it) }
         root.addView(body, lp(-1, 0, 1f))
         val nav = LinearLayout(this).apply { setBackgroundColor(BG); setPadding(dp(4), dp(8), dp(4), dp(10)) }
@@ -316,7 +324,7 @@ open class SettingsActivity : Activity() {
             val root = CalWidget.view(this, p, wid, true).apply(this, holder)
             val lv = root.findViewById<ListView>(R.id.list); val par = lv.parent as ViewGroup; par.removeView(lv)
             val f = Factory(this, wid); f.onDataSetChanged()
-            for (i in 0 until minOf(f.getCount(), 5)) par.addView(f.getViewAt(i).apply(this, par))
+            for (i in 0 until minOf(f.getCount(), 4)) par.addView(f.getViewAt(i).apply(this, par))
             holder.addView(root)
         } catch (_: Exception) {}
     }
@@ -351,7 +359,7 @@ open class SettingsActivity : Activity() {
             setTextColor(TXT); setHintTextColor(SUB); background = rr(CARD2, 12); setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Name this widget").setView(et)
-            .setPositiveButton("Save") { _, _ -> Prefs(this, id).putS("wname", et.text.toString().trim()); recreate() }
+            .setPositiveButton("Save") { _, _ -> Prefs(this, id).putS("wname", et.text.toString().trim().take(60)); recreate() }
             .setNegativeButton("Cancel", null).show()
     }
 
@@ -484,7 +492,7 @@ open class SettingsActivity : Activity() {
         val b = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(if (old == null) "New rule" else "Edit rule").setView(box)
             .setPositiveButton("Save") { _, _ ->
                 val k = kw.text.toString().trim()
-                if (k.isNotEmpty()) { val r = Rule(k, color, prog, notif, study); if (old == null) list.add(r) else list[idx] = r; commitRules(list) }
+                if (k.isNotEmpty()) { val r = Rule(k.take(80), color, prog, notif, study); if (old == null) list.add(r) else list[idx] = r; commitRules(list) }
             }.setNegativeButton("Cancel", null)
         if (old != null) b.setNeutralButton("Delete") { _, _ -> list.removeAt(idx); commitRules(list) }
         b.show()
@@ -568,8 +576,15 @@ open class SettingsActivity : Activity() {
         super.onActivityResult(rc, res, d)
         val u = d?.data ?: return
         try {
-            if (rc == 11) contentResolver.openOutputStream(u)?.use { it.write(p.dump().toByteArray()) }
-            else if (rc == 12) { p.load(contentResolver.openInputStream(u)!!.bufferedReader().readText()); CalWidget.refresh(this); recreate() }
+            if (rc == 11) contentResolver.openOutputStream(u)?.use { it.write(p.dump().toByteArray(Charsets.UTF_8)) }
+            else if (rc == 12) {
+                val js = contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() }
+                if (js == null || js.length > 100000) {
+                    Toast.makeText(this, "That settings file is empty or too large", Toast.LENGTH_LONG).show()
+                    return
+                }
+                p.load(js); CalWidget.refresh(this); recreate()
+            }
         } catch (_: Exception) { Toast.makeText(this, "Couldn't read or write that file", Toast.LENGTH_SHORT).show() }
     }
 
@@ -584,6 +599,7 @@ open class SettingsActivity : Activity() {
     private fun startUpdate() {
         if (!Updater.available(this)) return
         dlId = Updater.download(this)
+        if (dlId == -1L) { Toast.makeText(this, "Couldn't start the update download", Toast.LENGTH_LONG).show(); return }
         Toast.makeText(this, "Downloading update. The installer opens when it's done.", Toast.LENGTH_LONG).show()
     }
 
@@ -596,7 +612,7 @@ open class SettingsActivity : Activity() {
         Updater.install(this, dlId)
     }
 
-    override fun onDestroy() { try { unregisterReceiver(doneRx) } catch (_: Exception) {}; super.onDestroy() }
+    override fun onDestroy() { fieldHandler.removeCallbacks(fieldRefresh); try { unregisterReceiver(doneRx) } catch (_: Exception) {}; super.onDestroy() }
 }
 
 // Per-widget settings run in their own task so they never reuse the main settings screen.

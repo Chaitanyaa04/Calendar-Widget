@@ -7,9 +7,9 @@
                 <ImageView android:id="@+id/cdPill" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/pill"/>
                 <TextView android:fontFamily="sans-serif-condensed" android:id="@+id/cd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingLeft="9dp" android:paddingRight="9dp" android:paddingTop="2dp" android:paddingBottom="2dp" android:textSize="12sp" android:textStyle="bold" android:singleLine="true"/>
             </FrameLayout>
-            <ImageView android:id="@+id/ref" android:layout_width="34dp" android:layout_height="34dp" android:padding="6dp" android:src="@android:drawable/ic_popup_sync"/>
-            <ImageView android:id="@+id/add" android:layout_width="34dp" android:layout_height="34dp" android:padding="6dp" android:src="@android:drawable/ic_input_add"/>
-            <ImageView android:id="@+id/cfg" android:layout_width="34dp" android:layout_height="34dp" android:padding="6dp" android:src="@android:drawable/ic_menu_preferences"/>
+            <ImageView android:id="@+id/ref" android:layout_width="34dp" android:layout_height="34dp" android:padding="6dp" android:src="@drawable/ic_refresh"/>
+            <ImageView android:id="@+id/add" android:layout_width="34dp" android:layout_height="34dp" android:padding="6dp" android:src="@drawable/ic_add"/>
+            <ImageView android:id="@+id/cfg" android:layout_width="34dp" android:layout_height="34dp" android:padding="6dp" android:src="@drawable/ic_settings"/>
         </LinearLayout>
         <LinearLayout android:id="@+id/chips" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal">
             <FrameLayout android:id="@+id/stWrap" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="6dp">

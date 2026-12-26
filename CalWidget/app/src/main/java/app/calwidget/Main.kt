@@ -104,7 +104,8 @@ class Prefs(private val c: Context, private val wid: Int = 0) {
             val base = baseKey(k) ?: return@forEach
             when (val v = o.get(k)) {
                 is Int -> {
-                    if (base in DEF) {
+                    if (base == "cdt") e.putLong(k, v.toLong().coerceIn(0L, 4102444800000L))
+                    else if (base in DEF) {
                         val safe = when {
                             base in INT_LIMITS -> v.coerceIn(INT_LIMITS[base]!!)
                             base in BINARY_KEYS -> v.coerceIn(0, 1)
@@ -201,11 +202,7 @@ object Repo {
 class CalWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = refresh(c)
     override fun onEnabled(c: Context) = ChangeJob.schedule(c)
-    override fun onDisabled(c: Context) {
-        if (AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, NextWidget::class.java)).isNotEmpty()) return
-        c.getSystemService(JobScheduler::class.java).cancel(1)
-        c.getSystemService(AlarmManager::class.java).cancel(alarmIntent(c))
-    }
+    override fun onDisabled(c: Context) = cleanupIfUnused(c)
     override fun onReceive(c: Context, i: Intent) {
         super.onReceive(c, i)
         val action = i.action ?: return
@@ -215,6 +212,22 @@ class CalWidget : AppWidgetProvider() {
     companion object {
         private fun alarmIntent(c: Context) = PendingIntent.getBroadcast(c, 0,
             Intent(c, RefreshReceiver::class.java).setAction("app.calwidget.REFRESH"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+        fun hasAnyWidget(c: Context): Boolean {
+            val m = AppWidgetManager.getInstance(c)
+            return m.getAppWidgetIds(ComponentName(c, CalWidget::class.java)).isNotEmpty() ||
+                m.getAppWidgetIds(ComponentName(c, NextWidget::class.java)).isNotEmpty()
+        }
+
+        // Stops every background job, alarm and live notification once the last widget is removed.
+        fun cleanupIfUnused(c: Context) {
+            if (hasAnyWidget(c)) return
+            c.getSystemService(JobScheduler::class.java).cancel(1)
+            c.getSystemService(AlarmManager::class.java).cancel(alarmIntent(c))
+            Reminders.cancel(c)
+            Morning.cancel(c)
+            c.getSystemService(NotificationManager::class.java).cancel(77)
+        }
 
         fun refresh(c: Context) {
             val m = AppWidgetManager.getInstance(c)
@@ -353,7 +366,9 @@ fun RemoteViews.tint(id: Int, color: Int, alpha: Int = Color.alpha(color)) {
 // Re-runs only when the calendar database changes (i.e. when Google sync delivers something) – battery-friendly.
 class ChangeJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
-        CalWidget.refresh(this); schedule(this); jobFinished(params, false); return false
+        CalWidget.refresh(this)
+        if (CalWidget.hasAnyWidget(this)) schedule(this)
+        jobFinished(params, false); return false
     }
     override fun onStopJob(params: JobParameters) = true
     companion object {
@@ -385,7 +400,11 @@ object Rules {
         val js = p.s("rules")
         if (js.isNotEmpty()) try {
             val a = JSONArray(js)
-            return (0 until a.length()).map { val o = a.getJSONObject(it); Rule(o.getString("k"), o.getInt("c"), o.optInt("p", 1) == 1, o.optInt("n", 1) == 1, o.optInt("s", 1) == 1) }
+            return (0 until a.length()).mapNotNull {
+                val o = a.getJSONObject(it)
+                val k = o.optString("k").trim()
+                if (k.isEmpty()) null else Rule(k.take(80), o.getInt("c"), o.optInt("p", 1) == 1, o.optInt("n", 1) == 1, o.optInt("s", 1) == 1)
+            }
         } catch (_: Exception) {}
         return p.s("kw").split(",").map { it.trim() }.filter { it.isNotEmpty() }.mapIndexed { i, k -> Rule(k, PAL[i % PAL.size], true, true, true) }
     }
@@ -410,13 +429,13 @@ object Live {
     }
     fun demo(c: Context, p: Prefs) {
         val now = System.currentTimeMillis()
-        post(c, p, Ev(0, "Audit revision", now - 40 * 60000L, now + 80 * 60000L, false, p.i("acc")), Ev(0, "Lunch", now + 95 * 60000L, now + 140 * 60000L, false, 0))
+        post(c, p, Ev(0, "Sample event", now - 40 * 60000L, now + 80 * 60000L, false, p.i("acc")), Ev(0, "Next up", now + 95 * 60000L, now + 140 * 60000L, false, 0))
     }
     private fun post(c: Context, p: Prefs, e: Ev, next: Ev?) {
         val nm = c.getSystemService(NotificationManager::class.java)
         val now = System.currentTimeMillis(); val rule = Rules.match(Rules.load(p), e.title)
         val prominent = p.i("nprio") == 1; val lock = p.i("nlock") == 1
-        val chan = if (prominent) "live_prominent" else "live_quiet"
+        val chan = "live_" + (if (prominent) "prominent" else "quiet") + "_" + (if (lock) "public" else "private")
         nm.createNotificationChannel(NotificationChannel(chan, "Current event", if (prominent) NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_LOW).apply {
             setSound(null, null); enableVibration(false); setShowBadge(false)
             lockscreenVisibility = if (lock) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE
@@ -427,24 +446,27 @@ object Live {
         val evCol = (if (rule != null && p.i("kwc") == 1) rule.color else e.color) or 0xFF000000.toInt()
         val mode = p.i("ncol")
         val bgc = when (mode) { 1 -> evCol; 2 -> p.i("acc") or 0xFF000000.toInt(); else -> 0xFF1C1C21.toInt() }
+        val lightBg = Color.luminance(bgc) > 0.55f
+        val onBg = if (lightBg) 0xFF1B1B1F.toInt() else Color.WHITE
+        val soft = if (lightBg) 0xCC1B1B1F.toInt() else 0xCCFFFFFF.toInt()
+        val trackCol = if (lightBg) 0x661B1B1F else 0x66FFFFFF
         var barCol = (when (p.i("nbc")) { 0 -> p.i("acc"); 1 -> evCol; 3 -> p.i("nbcc"); else -> Color.WHITE }) or 0xFF000000.toInt()
-        if (barCol == bgc) barCol = Color.WHITE
+        if (barCol == bgc) barCol = onBg
         val hDp = intArrayOf(4, 8, 12, 16)[p.i("nbh")]; val hc = intArrayOf(10, 14, 18, 20)[p.i("nbhc")]; val tf = p.i("tfmt"); val lab = p.i("tlab")
-        val soft = 0xCCFFFFFF.toInt()
         val range = "${Repo.time(e.start, h24)} - ${Repo.time(e.end, h24)}"
         fun paint(r: RemoteViews, big: Boolean) {
             r.setInt(R.id.nb_bg, "setColorFilter", bgc); r.setInt(R.id.nb_bg, "setImageAlpha", 255)
-            r.setTextViewText(R.id.nb_t, e.title); r.setTextColor(R.id.nb_t, Color.WHITE)
+            r.setTextViewText(R.id.nb_t, e.title); r.setTextColor(R.id.nb_t, onBg)
             r.setViewVisibility(R.id.nb_c, if (tf == 0) View.VISIBLE else View.GONE)
             r.setViewVisibility(R.id.nb_r, if (tf == 0) View.GONE else View.VISIBLE)
             if (tf == 0) {
                 r.setChronometer(R.id.nb_c, SystemClock.elapsedRealtime() + (e.end - now), "%s" + arrayOf(" left", " remaining", "")[lab], true)
-                r.setChronometerCountDown(R.id.nb_c, true); r.setTextColor(R.id.nb_c, Color.WHITE)
-            } else { r.setTextViewText(R.id.nb_r, Repo.remain(e.end - now, tf, lab)); r.setTextColor(R.id.nb_r, Color.WHITE) }
+                r.setChronometerCountDown(R.id.nb_c, true); r.setTextColor(R.id.nb_c, onBg)
+            } else { r.setTextViewText(R.id.nb_r, Repo.remain(e.end - now, tf, lab)); r.setTextColor(R.id.nb_r, onBg) }
             r.setViewVisibility(R.id.nb_row, if (showBar) View.VISIBLE else View.GONE)
-            r.bar2(R.id.nb_btrack, R.id.nb_bfill, pct, 0x66FFFFFF, barCol, p.i("nbr"), R.id.nb_bar, if (big) hDp else hc)
+            r.bar2(R.id.nb_btrack, R.id.nb_bfill, pct, trackCol, barCol, p.i("nbr"), R.id.nb_bar, if (big) hDp else hc)
             r.setViewVisibility(R.id.nb_p, if (p.i("npct") == 1) View.VISIBLE else View.GONE)
-            r.setTextViewText(R.id.nb_p, "$pct%"); r.setTextColor(R.id.nb_p, Color.WHITE)
+            r.setTextViewText(R.id.nb_p, "$pct%"); r.setTextColor(R.id.nb_p, onBg)
             if (big) {
                 r.setTextViewText(R.id.nb_s, range); r.setTextColor(R.id.nb_s, soft)
                 val nx = if (p.i("nnext") == 1 && next != null) "Next · ${next.title} at ${Repo.time(next.start, h24)}" else ""
@@ -475,6 +497,7 @@ fun buildRows(c: Context, p: Prefs): RowSet {
     val today = day.format(now)
     val tomorrow = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }.let { day.format(it.time) }
     val evs = Repo.load(c, p.i("days")).filter { p.i("ended") == 1 || it.end > now }
+    if (evs.isEmpty()) return RowSet(listOf("NO UPCOMING EVENTS"), -1L)
     val out = ArrayList<Any>(); var last = ""; var line = false
     fun putNowLine() { if (!line) { out.add(NowLine); line = true } }
     for (e in evs) {
@@ -565,6 +588,8 @@ object Reminders {
         if (e != null) { putExtra("t", e.title); putExtra("s", e.start) }
     }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    fun cancel(c: Context) { c.getSystemService(AlarmManager::class.java).cancel(pi(c, null)) }
+
     fun schedule(c: Context, p: Prefs, ev: List<Ev>) {
         val am = c.getSystemService(AlarmManager::class.java)
         val lead = intArrayOf(5, 10, 15, 30)[p.i("lead")] * 60000L
@@ -579,6 +604,7 @@ object Reminders {
 
 class Remind : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        if (!CalWidget.hasAnyWidget(c)) return
         val s = i.getLongExtra("s", 0)
         if (s > 0) {
             val nm = c.getSystemService(NotificationManager::class.java)
@@ -595,6 +621,7 @@ class Remind : BroadcastReceiver() {
 class NextWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = CalWidget.refresh(c)
     override fun onEnabled(c: Context) = ChangeJob.schedule(c)
+    override fun onDisabled(c: Context) = CalWidget.cleanupIfUnused(c)
     companion object {
         fun update(c: Context) {
             val m = AppWidgetManager.getInstance(c)
@@ -602,25 +629,38 @@ class NextWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val p = Prefs(c); val now = System.currentTimeMillis(); val h24 = p.i("h24") == 1
             val allowed = c.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-            val e = if (allowed) Repo.load(c, p.i("days")).firstOrNull { it.end > now && !it.allDay } else null
+            val e = if (allowed) Repo.load(c, p.i("days")).firstOrNull { it.end > now } else null
             val live = e != null && e.start <= now
+            val showProgress = e != null && live && !e.allDay
             val r = RemoteViews(c.packageName, R.layout.next)
             r.tint(R.id.nbg, p.i("bg"))
-            r.setTextViewText(R.id.nl, if (!allowed) "CALENDAR ACCESS NEEDED" else if (e == null) "ALL CLEAR" else if (live) "NOW · ENDS IN" else "NEXT · STARTS IN")
+            r.setTextViewText(R.id.nl, when {
+                !allowed -> "CALENDAR ACCESS NEEDED"
+                e == null -> "ALL CLEAR"
+                e.allDay && live -> "ALL DAY · ENDS IN"
+                e.allDay -> "NEXT · ALL DAY"
+                live -> "NOW · ENDS IN"
+                else -> "NEXT · STARTS IN"
+            })
             r.setTextViewText(R.id.nt, if (!allowed) "Open the app and allow access" else e?.title ?: "No more events")
-            r.setTextViewText(R.id.ns, if (!allowed || e == null) "" else "${Repo.time(e.start, h24)} - ${Repo.time(e.end, h24)}")
+            r.setTextViewText(R.id.ns, if (!allowed || e == null) "" else if (e.allDay) "All day" else "${Repo.time(e.start, h24)} - ${Repo.time(e.end, h24)}")
             r.setTextColor(R.id.nl, p.i("sub")); r.setTextColor(R.id.nt, p.i("title")); r.setTextColor(R.id.ns, p.i("sub"))
             r.setViewVisibility(R.id.nch, if (allowed && e != null) View.VISIBLE else View.GONE)
-            r.setViewVisibility(R.id.np, if (allowed && live) View.VISIBLE else View.GONE)
-            if (allowed && e != null) {
+            r.setViewVisibility(R.id.np, if (showProgress) View.VISIBLE else View.GONE)
+            if (e != null) {
                 r.setChronometer(R.id.nch, SystemClock.elapsedRealtime() + ((if (live) e.end else e.start) - now), null, true)
                 r.setChronometerCountDown(R.id.nch, true)
                 r.setTextColor(R.id.nch, p.i("acc")); r.setTextViewTextSize(R.id.nch, TypedValue.COMPLEX_UNIT_SP, 30f)
-                if (live) {
+                if (showProgress) {
                     r.bar(R.id.ntrack, R.id.nfill, ((now - e.start) * 100 / maxOf(e.end - e.start, 1L)).toInt().coerceIn(0, 100), p)
                 }
-                r.setOnClickPendingIntent(R.id.nroot, PendingIntent.getActivity(c, 6, Intent(c, Open::class.java).putExtra("id", e.id).putExtra("b", e.start).putExtra("e", e.end), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             }
+            val click = when {
+                !allowed -> Intent(c, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                e != null -> Intent(c, Open::class.java).putExtra("id", e.id).putExtra("b", e.start).putExtra("e", e.end)
+                else -> Intent(c, Open::class.java).putExtra("day", now)
+            }
+            r.setOnClickPendingIntent(R.id.nroot, PendingIntent.getActivity(c, 6, click, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             m.updateAppWidget(ids, r)
         }
     }
@@ -628,6 +668,7 @@ class NextWidget : AppWidgetProvider() {
 
 object Morning {
     private fun pi(c: Context) = PendingIntent.getBroadcast(c, 11, Intent(c, MorningRx::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    fun cancel(c: Context) { c.getSystemService(AlarmManager::class.java).cancel(pi(c)) }
     fun schedule(c: Context, p: Prefs) {
         val am = c.getSystemService(AlarmManager::class.java)
         if (p.i("morn") == 0) { am.cancel(pi(c)); return }
@@ -641,6 +682,7 @@ object Morning {
 
 class MorningRx : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        if (!CalWidget.hasAnyWidget(c)) return
         val p = Prefs(c)
         if (p.i("morn") == 1) {
             val now = System.currentTimeMillis(); val h24 = p.i("h24") == 1
@@ -698,8 +740,10 @@ class Month : Activity() {
     }
     private fun openDay(ms: Long) {
         val notion = packageManager.getLaunchIntentForPackage("com.cron.calendar")
-        if (Prefs(this).i("app") == 1 && notion != null) startActivity(notion)
-        else try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/$ms"))) } catch (_: Exception) { notion?.let { startActivity(it) } }
+        fun openNotion(): Boolean = try { if (notion != null) { startActivity(notion); true } else false } catch (_: Exception) { false }
+        val opened = if (Prefs(this).i("app") == 1) openNotion()
+            else try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/$ms"))); true } catch (_: Exception) { openNotion() }
+        if (!opened) Toast.makeText(this, "No calendar app found", Toast.LENGTH_SHORT).show()
         finish()
     }
 }

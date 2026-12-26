@@ -43,8 +43,8 @@ object Updater {
             var r = -1
             var conn: HttpURLConnection? = null
             try {
-                conn = URL(API).openConnection() as HttpURLConnection
-                val u = conn!!
+                val u = URL(API).openConnection() as HttpURLConnection
+                conn = u
                 u.connectTimeout = 8000; u.readTimeout = 8000
                 if (u.responseCode != HttpURLConnection.HTTP_OK) throw Exception("HTTP ${u.responseCode}")
                 val body = u.inputStream.bufferedReader().use { it.readText() }
